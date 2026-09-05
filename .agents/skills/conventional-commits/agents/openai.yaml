@@ -1,0 +1,4 @@
+interface:
+  display_name: "Conventional Commits"
+  short_description: "Use Conventional Commits for git messages."
+  default_prompt: "Use Conventional Commits when creating, reviewing, or rewriting git commit messages in this repository."
