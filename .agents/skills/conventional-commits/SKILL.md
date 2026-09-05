@@ -31,6 +31,9 @@ chore(deps): update ok-script requirement pins
 - Do not end the subject with a period.
 - Add a scope when it clarifies the touched area; omit it when the change is broad.
 - Use `!` after the type or scope only for a breaking change, and include a body explaining the break.
+- Prefer a body for any non-trivial change. Use the subject line as the headline, then add a blank line and a short body that explains what changed and why.
+- In the body, summarize the meaningful file groups, behavior changes, setup notes, or follow-up steps in plain language.
+- Keep single-line commits only for tiny edits where extra context would not help.
 
 Common types:
 
@@ -65,6 +68,12 @@ For a normal commit:
 ```powershell
 git add <intended paths>
 git commit -m "type(scope): description"
+```
+
+For a message with detail:
+
+```powershell
+git commit -m "type(scope): description" -m "Short explanation of what changed.\n\n- changed X\n- updated Y\n- kept Z"
 ```
 
 For rewriting only the most recent commit message when the tree is otherwise clean:
