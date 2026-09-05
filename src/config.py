@@ -7,6 +7,7 @@ version = "dev"
 #不需要修改version, Github Action打包会自动修改
 
 app_profile = os.environ.get("PYAPPIFY_APP_PROFILE", "")
+game_exe = r"C:\Program Files (x86)\Steam\steamapps\common\How to Fish\How to Fish\How to Fish.exe"
 gui_config = {
     'type': 'web' if app_profile.casefold() == 'web' else 'qt',
     'window_size': {
@@ -66,7 +67,7 @@ config = {
     'gui': gui_config,
     'config_folder': 'configs', #最好不要修改
     'global_configs': [key_config_option],
-    'screenshot_processor': make_bottom_right_black, # 在截图的时候对frame进行修改, 可选
+    'screenshot_processor': None,
     'gui_icon': 'icons/icon.png', #窗口图标, 最好不需要修改文件名
     'wait_until_before_delay': 0,
     'wait_until_check_delay': 0,
@@ -79,11 +80,13 @@ config = {
         }
     },
     'windows': {  # Windows游戏请填写此设置
-        #'exe': ['StarRail.exe'],
+        'exe': [game_exe],
         # optional, if set, will search the exe only
         # 'hwnd_class': 'UnrealWindow', #增加重名检查准确度
-        'interaction': ['Pynput', 'PostMessage', 'Genshin', 'PyDirect','ForegroundPostMessage'], # Genshin:某些操作可以后台, 部分游戏支持 PostMessage:可后台点击, 极少游戏支持 ForegroundPostMessage:前台使用PostMessage Pynput/PyDirect:仅支持前台使用
-        'capture_method': ['WGC', 'BitBlt_RenderFull', 'BitBlt'],  # Windows版本支持的话, 优先使用WGC, 否则使用BitBlt_Full. 支持的capture有 BitBlt, WGC, BitBlt_RenderFull, DXGI
+        'interaction': ['PyDirect', 'Pynput', 'PostMessage', 'Genshin', 'ForegroundPostMessage'],
+        # PyDirect/Pynput: 前台输入；PostMessage/Genshin: 某些游戏支持后台输入
+        'capture_method': ['WGC', 'BitBlt_RenderFull', 'BitBlt'],
+        # Windows 版本支持的话, 优先使用 WGC, 否则使用 BitBlt_RenderFull
         'check_hdr': False, #当用户开启AutoHDR时候提示用户, 但不禁止使用
         'force_no_hdr': False, #True=当用户开启AutoHDR时候禁止使用
         'require_bg': True # 要求使用后台截图
@@ -105,16 +108,13 @@ config = {
     },
     'links': { # 关于里显示的链接, 可选
             'default': {
-                'github': 'https://github.com/ok-oldking/ok-script-app',
-                'discord': 'https://discord.gg/vVyCatEBgA',
-                'share': 'Download from https://github.com/ok-oldking/ok-script-app',
-                'qq_group':'https://qm.qq.com/q/3Gq4VLvQe',
-                'qq_channel': 'https://pd.qq.com/s/djmm6l44y',
-                'faq': 'https://github.com/ok-oldking/ok-script-app'
+                'github': 'https://github.com/sinxy-sai/ok-how-to-fish',
+                'share': 'Download from https://github.com/sinxy-sai/ok-how-to-fish',
+                'faq': 'https://github.com/sinxy-sai/ok-how-to-fish'
             }
         },
     'screenshots_folder': "screenshots", #截图存放目录, 每次重新启动会清空目录
-    'gui_title': 'ok-script-app',  #窗口名
+    'gui_title': 'ok-How to Fish',  #窗口名
     'template_matching': { # 可选, 如使用OpenCV的模板匹配
         'coco_feature_json': os.path.join('assets', 'coco_annotations.json'), #coco格式标记, 需要png图片, 在debug模式运行后, 会对进行切图仅保留被标记部分以减少图片大小
         'default_horizontal_variance': 0.002, #默认x偏移, 查找不传box的时候, 会根据coco坐标, match偏移box内的
