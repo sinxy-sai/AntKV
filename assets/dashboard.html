@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AntKV · Raft 实验台</title>
+<link rel="icon" href="/antkv.svg">
+<style>
+:root{--ink:#132942;--orange:#d64106;--line:#dadfdc;--sub:#566779;--green:#17715a}
+*{box-sizing:border-box}
+body{margin:0;background:#f7f8f5;color:var(--ink);font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+header{background:#fff;border-bottom:1px solid var(--line)}
+header div,main{width:min(1100px,92vw);margin:auto}
+header div,section h2,article h3,form,.row{display:flex;align-items:center;gap:12px}
+header div{height:68px}
+header strong{font-size:23px;letter-spacing:-1px}
+header img{width:51px;margin:0 -8px}
+header span{padding-left:16px;border-left:1px solid var(--line);font-weight:600}
+#endpoint,small,code,input,.metrics b,td,.pill{font-family:Consolas,monospace}
+#endpoint,small,.pill{margin-left:auto;font-size:13px}
+#endpoint,small,p,label,th{color:var(--sub)}
+main{padding:30px 0}
+h1{margin:0;font-size:clamp(24px,3vw,34px);letter-spacing:-1px}
+h2,h3,p{margin:0}
+h2{font-size:18px;margin-bottom:16px}
+h3{font-size:18px}
+p{font-size:14px;margin-top:6px}
+#members,.lab{display:grid;gap:16px;margin:22px 0}
+#members{grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr))}
+.lab{grid-template-columns:1fr 1fr;align-items:start}
+article,section{background:white;border:1px solid var(--line);border-radius:14px;padding:20px;min-width:0}
+article{border-top:4px solid #a5b6c2}
+article.Leader{border-top-color:#fe531c}
+article.Unreachable{opacity:.65;border-top-style:dashed}
+.pill{background:#edf2f6;padding:4px 10px;border-radius:18px}
+.Leader .pill{background:#ffefe6;color:#ad3506}
+article a{color:var(--sub);font:14px Consolas,monospace}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);margin-top:18px;font-size:12px;color:var(--sub)}
+.metrics b{font-size:23px;color:var(--ink);display:block}
+aside{background:#eaf0f3;padding:14px 20px;border-radius:10px;font-size:14px}
+form{flex-wrap:wrap}
+label{display:block;flex:1;min-width:115px;font-size:13px}
+input,button{font-size:15px;border-radius:8px;padding:10px 12px;border:1px solid #bfcbd1;color:var(--ink)}
+input{width:100%;display:block;margin-top:4px;min-height:42px}
+button{cursor:pointer;background:white;font-weight:600}
+button.primary{background:var(--ink);color:white;border-color:var(--ink)}
+button:hover{border-color:var(--orange)}
+button:focus-visible,input:focus{outline:2px solid #fe531c}
+.row{width:100%;flex-wrap:wrap}
+#result{min-height:23px;color:var(--green);font-size:14px;overflow-wrap:anywhere}
+#result.error,#error{color:#b43d13}
+#events{margin:0;padding:0;list-style:none;font:14px/1.6 Consolas,monospace;max-height:245px;overflow:auto}
+li{border-top:1px solid var(--line);padding:7px 0;overflow-wrap:anywhere}
+li strong{color:var(--orange);margin-right:10px}
+.scroll{overflow:auto}
+table{border-collapse:collapse;width:100%;text-align:left;font-size:14px}
+th,td{border-top:1px solid var(--line);padding:11px 10px;max-width:330px;overflow-wrap:anywhere;white-space:pre-wrap}
+th{font-size:13px;font-weight:500;white-space:nowrap}
+td button{font-size:13px;padding:4px 8px}
+@media(max-width:760px){.lab{grid-template-columns:1fr}header span{display:none}main{padding-top:18px}section{padding:16px}#endpoint{font-size:12px}}
+</style>
+</head>
+<body>
+<header><div><img src="/antkv.svg" alt=""><strong>AntKV</strong><span>Raft 实验台</span><code id="endpoint"></code></div></header>
+<main>
+<h1 id="headline">正在读取集群状态…</h1>
+<p id="hint">每秒采样各节点一次。点击地址可以切换请求入口。</p>
+<p id="error" role="alert"></p>
+<div id="members"></div>
+<aside><strong>观察两个计数器</strong>　写入一次，看看日志提交位置与 KV 修订号如何改变。选出新 Leader 时，空日志会推进提交位置，键值没有改变，修订号保持不变。</aside>
+<div class="lab">
+<section>
+<h2>提交写入</h2>
+<form id="edit">
+<label>键<input id="key" required value="/demo/color"></label>
+<label>值<input id="value" value="orange"></label>
+<div class="row"><label>预期 mod_revision（留空直接写，0 表示键不存在）<input id="expect" type="number" min="0" placeholder="可选"></label></div>
+<div class="row"><button class="primary">写入</button><button id="del" type="button">删除键</button></div>
+</form>
+<p id="result" aria-live="polite"></p>
+</section>
+<section>
+<h2>变更流 <small id="stream">Watch · 连接中</small></h2>
+<ul id="events"></ul>
+<p>只展示本页订阅后的最近 12 个修订。同一事务的事件共享一个修订号。</p>
+</section>
+</div>
+<section>
+<h2>本机已应用的键值 <small id="revision"></small></h2>
+<div class="scroll"><table><thead><tr><th>键</th><th>值</th><th>创建修订</th><th>修改修订</th><th>版本</th><th>租约</th><th>操作</th></tr></thead><tbody id="kvs"></tbody></table></div>
+<p>这里使用本地读，可能落后于 Leader。选取一行后再写入，可以尝试 CAS 条件更新。</p>
+</section>
+</main>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const el=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n}
+$('endpoint').textContent=location.host
+async function api(url,options={}){
+  const r=await fetch('/v1/'+url,{signal:AbortSignal.timeout(6000),...options})
+  const data=await r.json()
+  if(!r.ok)throw Error(data.error||r.statusText)
+  return data
+}
+function member(s){
+  const n=el('article',''), h=el('h3','节点 '+s.id), p=el('span',s.role)
+  n.className=s.role;p.className='pill';h.append(p)
+  const a=el('a',s.address)
+  a.href='http://'+s.address+'/'
+  n.append(h,a)
+  if(s.role!=='Unreachable'){
+    const m=el('div','');m.className='metrics'
+    for(const [name,k] of [['任期','term'],['提交','commit'],['应用','applied'],['修订','revision']]){
+      const d=el('div',name);d.append(el('b',s[k]));m.append(d)
+    }
+    n.append(m,el('p','快照索引 '+s.snapshot+'  ·  已压缩至 '+s.compacted+'  ·  租约 '+s.leases))
+  }
+  return n
+}
+function kvRow(k){
+  const row=el('tr','')
+  for(const v of [k.key,k.value,k.create_revision,k.mod_revision,k.version,k.lease||'—'])row.append(el('td',v))
+  const b=el('button','选取')
+  b.onclick=()=>{$('key').value=k.key;$('value').value=k.value;$('expect').value=k.mod_revision;$('value').focus()}
+  const td=el('td','');td.append(b);row.append(td)
+  return row
+}
+let last=-1
+async function refresh(){
+  try{
+    const [states,data]=await Promise.all([api('cluster'),api('kv?prefix=&consistency=local')])
+    const leaders=states.filter(s=>s.role==='Leader')
+    $('headline').textContent=leaders.length===1?'节点 '+leaders[0].id+' 是当前 Leader':'正在等待唯一 Leader'
+    $('hint').textContent='可达 '+states.filter(s=>s.role!=='Unreachable').length+' / '+states.length+'　·　多数派需要 '+(Math.floor(states.length/2)+1)+' 票　·　每秒独立采样，点击地址切换入口'
+    $('members').replaceChildren(...states.map(member))
+    $('revision').textContent='REV '+data.revision+'  /  '+data.kvs.length+' KEYS'
+    if(last!==data.revision){$('kvs').replaceChildren(...data.kvs.map(kvRow));last=data.revision}
+    $('error').textContent=''
+  }catch(e){$('error').textContent='无法连接当前节点，页面保留上次采样。请切换到仍在运行的成员。'}
+  setTimeout(refresh,1000)
+}
+async function write(remove){
+  const key=$('key').value,value=$('value').value, expected=$('expect').value
+  if(!key)return
+  const op=remove?{type:'delete',key}:{type:'put',key,value}
+  const txn={success:[op]}
+  if(expected!=='')txn.compare=[{key,mod_revision:Number(expected)}]
+  const out=$('result')
+  out.className='';out.textContent='等待多数派提交…'
+  try{
+    const res=await api('txn',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(txn)})
+    out.textContent=(res.succeeded?(res.events?'已应用':'键不存在，未修改'):'比较失败，未修改')+' · 当前修订 '+res.revision
+    if(!res.succeeded)out.className='error'
+  }catch(e){out.className='error';out.textContent=e.message+'，请重新读取以核对结果'}
+}
+$('edit').onsubmit=e=>{e.preventDefault();write(false)}
+$('del').onclick=()=>{if($('edit').reportValidity())write(true)}
+let from=0
+async function watch(){
+  try{
+    const r=await fetch('/v1/watch?from='+from)
+    if(!r.ok){if(r.status===410){from=0;$('events').replaceChildren(el('li','历史已压缩，重新订阅'))}throw Error()}
+    let text=''
+    const reader=r.body.pipeThrough(new TextDecoderStream()).getReader()
+    for(;;){
+      const part=await reader.read()
+      if(part.done)break
+      const lines=(text+part.value).split('\n');text=lines.pop()
+      for(const line of lines){
+        const b=JSON.parse(line)
+        if(b.error)throw Error(b.error)
+        $('stream').textContent='Watch · 已订阅'
+        if(b.next_revision){from=b.next_revision;continue}
+        const item=el('li','')
+        item.append(el('strong','r'+b.revision),b.events.map(e=>e.type+' '+e.kv.key+(e.type==='put'?' = '+e.kv.value:'')).join('　'))
+        $('events').prepend(item)
+        if($('events').children.length>12)$('events').lastChild.remove()
+        from=b.revision+1
+      }
+    }
+  }catch(e){}
+  $('stream').textContent='Watch · 重连中'
+  setTimeout(watch,1300)
+}
+refresh();watch()
+</script>
+</body>
+</html>

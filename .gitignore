@@ -1,0 +1,13 @@
+/AntKV-Icons.zip
+/bin/
+/antkv
+/antkv.exe
+/antkv-data/
+/antkv-demo/
+raft.db
+*.test
+*.out
+*.log
+.DS_Store
+.idea/
+.vscode/
