@@ -21,7 +21,7 @@ AntKV 把所有键放在同一个复制组中。组内的 Leader 为操作安排
 ```mermaid
 flowchart TB
     client["CLI / 浏览器 / HTTP 客户端"] --> api["HTTP 服务层"]
-    api -->|"写入 Propose"| rn["etcd-io/raft · RawNode"]
+    api -->|"写入 Propose"| rn["可选共识内核 · AntKV 或 etcd-io/raft"]
     api -->|"默认读 ReadIndex"| rn
     api -->|"本地读与 Watch 后续窗口"| sm["内存 MVCC 状态机"]
     tick["每 100 ms 一次 Tick"] --> rn
@@ -36,7 +36,9 @@ flowchart TB
     sm -->|"定期保存完整状态"| disk
 ```
 
-每个进程可以只服务一个节点。`demo` 把三个实例放在同一进程，仍使用独立的 `RawNode`、TCP 监听器、发送队列、版本索引和 bbolt 文件。它们没有共享键值表。一个节点内部由单个 goroutine 串行访问 Raft 和状态机，HTTP 处理和网络发送可以并发进行。
+每个进程可以只服务一个节点。`demo` 把三个实例放在同一进程，仍使用独立的共识内核、TCP 监听器、发送队列、版本索引和 bbolt 文件。它们没有共享键值表。一个节点内部由单个 goroutine 串行访问 Raft 和状态机，HTTP 处理和网络发送可以并发进行。
+
+[engine.go](../internal/cluster/engine.go) 把同一个节点循环接到两种实现。`-raft antkv` 运行只依赖标准库的[自研算法](../internal/antraft)，在适配层转换消息格式。`-raft etcd` 调用官方 RawNode。两者共享 bbolt 和日志缓存，使用独立集群标识防止混用。详见[逐步对照](raft-comparison.md)。
 
 ## 和 etcd 逐层对照
 
@@ -44,7 +46,7 @@ flowchart TB
 | --- | --- | --- |
 | 客户端入口 | [v3 gRPC 服务与网关](https://etcd.io/docs/v3.6/learning/api/)，以字节串表示键值 | [HTTP 服务](../internal/server/api.go) 使用 UTF-8 字符串、JSON 和 NDJSON，命令行直接调同一套 API |
 | 请求协调 | [EtcdServer](https://github.com/etcd-io/etcd/blob/v3.6.0/server/etcdserver/v3_server.go) 区分读、提案和等待应用 | [request.go](../internal/cluster/request.go) 用请求 ID 关联提案与返回结果。默认读必须通过 ReadIndex |
-| 共识 | [etcd 的 Raft 驱动](https://github.com/etcd-io/etcd/blob/v3.6.0/server/etcdserver/raft.go) 消费 Ready，协调持久化、发包与应用 | [node.go](../internal/cluster/node.go) 直接使用同一项目的 [RawNode](https://github.com/etcd-io/raft/blob/v3.6.0/rawnode.go)，串行处理关键步骤 |
+| 共识 | [etcd 的 Raft 驱动](https://github.com/etcd-io/etcd/blob/v3.6.0/server/etcdserver/raft.go) 消费 Ready，协调持久化、发包与应用 | [node.go](../internal/cluster/node.go) 串行处理两种内核输出的 Ready，默认使用 AntKV 自研内核 |
 | 成员通信 | [rafthttp](https://github.com/etcd-io/etcd/tree/v3.6.0/server/etcdserver/api/rafthttp) 有独立的对等通信与快照传输机制 | [transport.go](../internal/cluster/transport.go) 把一条 Raft 消息编码成 protobuf 后用 HTTP 发送，与用户 API 共用端口 |
 | 数据持久化 | [WAL、快照元数据、bbolt 后端](https://etcd.io/docs/v3.6/learning/persistent-storage-files/) 各有职责，可通过后端的一致性索引衔接恢复 | [disk.go](../internal/raftstore/disk.go) 在一个 bbolt 文件中保存 Raft 状态、日志和全量快照，重启时重放快照之后的已提交日志 |
 | 多版本索引 | [内存索引与持久化的 revision 记录](https://etcd.io/docs/v3.6/learning/data_model/)，可做有序范围查询 | [store.go](../internal/mvcc/store.go) 保存基线、按修订排列的批次和每键版本数组。单键二分查找，前缀扫描后排序 |
@@ -83,7 +85,7 @@ sequenceDiagram
 按下面的顺序打开源码，可以从请求走到响应。
 
 1. [parseCommand 与 write](../internal/server/api.go) 把单键 PUT 也改写成一个只有成功分支的事务。
-2. [Node.accept](../internal/cluster/request.go) 生成请求 ID，调用 `RawNode.Propose` 并记录等待者。Follower 转发由 Raft 库处理。
+2. [Node.accept](../internal/cluster/request.go) 生成请求 ID，调用 `engine.Propose` 并记录等待者。Follower 转发由所选内核处理。图中的消息名是适配层使用的 protobuf 类型。
 3. [Node.run 与 process](../internal/cluster/node.go) 消费 Ready，调用 [Disk.Save](../internal/raftstore/disk.go)，处理消息和已提交条目。
 4. [Store.Apply](../internal/mvcc/store.go) 决定修订号并生成事件。节点通过请求 ID 把结果交还给原来的 HTTP 处理函数。
 

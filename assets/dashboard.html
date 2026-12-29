@@ -114,6 +114,7 @@ function member(s){
       const d=el('div',name);d.append(el('b',s[k]));m.append(d)
     }
     n.append(m,el('p','快照索引 '+s.snapshot+'  ·  已压缩至 '+s.compacted+'  ·  租约 '+s.leases))
+    n.append(el('p',s.raft==='antkv'?'AntKV 自研 Raft':'etcd-io/raft 官方库'))
   }
   return n
 }

@@ -1,4 +1,4 @@
-// Package cluster wires etcd's RawNode to disk, the state machine and peers.
+// Package cluster wires either Raft engine to disk, the state machine and peers.
 // The event loop owns all mutable Raft and MVCC state.
 package cluster
 
@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,6 +28,7 @@ var (
 )
 
 type Config struct {
+	Raft          string
 	ID            uint64
 	Peers         map[uint64]string // immutable, including self
 	Cluster       string
@@ -37,6 +37,7 @@ type Config struct {
 }
 
 type Status struct {
+	Raft      string `json:"raft"`
 	ID        uint64 `json:"id"`
 	Address   string `json:"address"`
 	Role      string `json:"role"`
@@ -52,7 +53,7 @@ type Status struct {
 
 type Node struct {
 	cfg               Config
-	raft              *raft.RawNode
+	raft              engine
 	disk              *raftstore.Disk
 	kv                *mvcc.Store
 	applied, snapshot uint64
@@ -87,6 +88,12 @@ func (c Config) validate() ([]uint64, error) {
 }
 
 func Start(cfg Config) (*Node, error) {
+	if cfg.Raft == "" {
+		cfg.Raft = AntKV
+	}
+	if cfg.Raft != AntKV && cfg.Raft != Etcd {
+		return nil, fmt.Errorf("unknown -raft %q, choose antkv or etcd", cfg.Raft)
+	}
 	voters, err := cfg.validate()
 	if err != nil {
 		return nil, err
@@ -96,7 +103,13 @@ func Start(cfg Config) (*Node, error) {
 		return nil, err
 	}
 	peers, _ := json.Marshal(cfg.Peers)
-	group := fmt.Sprintf("%x", sha256.Sum256([]byte("antkv/1\x00"+cfg.Cluster+"\x00"+string(peers))))
+	// Preserve the original identity for existing etcd-backed directories.
+	// Native messages have different semantics despite sharing a wire format.
+	protocol := "antkv/1"
+	if cfg.Raft == AntKV {
+		protocol = "antkv/native/1"
+	}
+	group := fmt.Sprintf("%x", sha256.Sum256([]byte(protocol+"\x00"+cfg.Cluster+"\x00"+string(peers))))
 	kv := mvcc.New()
 	data, err := kv.Snapshot()
 	if err != nil {
@@ -117,13 +130,7 @@ func Start(cfg Config) (*Node, error) {
 		disk.Close()
 		return nil, err
 	}
-	rn, err := raft.NewRawNode(&raft.Config{
-		ID: cfg.ID, Storage: disk.Memory, Applied: ss.Metadata.Index,
-		ElectionTick: 10, HeartbeatTick: 1, PreVote: true, CheckQuorum: true,
-		ReadOnlyOption: raft.ReadOnlySafe,
-		MaxSizePerMsg:  1 << 20, MaxInflightMsgs: 64, MaxUncommittedEntriesSize: 16 << 20,
-		Logger: &raft.DefaultLogger{Logger: log.New(os.Stderr, fmt.Sprintf("[raft %d] ", cfg.ID), log.Ltime)},
-	})
+	rn, err := newEngine(cfg, disk.Memory, ss)
 	if err != nil {
 		disk.Close()
 		return nil, err
@@ -155,6 +162,7 @@ func (n *Node) run(ctx context.Context) {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	ticks := 0
+	var previous raft.BasicStatus
 	for {
 		// Drain all Ready batches, including committed log replay on startup,
 		// before admitting a new client operation.
@@ -170,11 +178,21 @@ func (n *Node) run(ctx context.Context) {
 				if err == nil {
 					err = n.disk.Checkpoint(n.applied, data)
 				}
+				if err == nil {
+					err = n.raft.checkpoint(n.applied, data)
+				}
 				if err != nil {
 					n.err = err
 					return
 				}
 				n.snapshot = n.applied
+			}
+		}
+		if n.cfg.Raft == AntKV {
+			current := n.raft.BasicStatus()
+			if current.Term != previous.Term || current.SoftState != previous.SoftState {
+				log.Printf("[antkv %d] term=%d role=%s leader=%d commit=%d", n.cfg.ID, current.Term, current.RaftState, current.Lead, current.Commit)
+				previous = current
 			}
 		}
 		select {
@@ -218,6 +236,7 @@ func (n *Node) process(rd raft.Ready) error {
 		}
 		n.snapshot = rd.Snapshot.Metadata.Index
 		n.applied = n.snapshot
+		log.Printf("[%s %d] installed snapshot at index %d", n.cfg.Raft, n.cfg.ID, n.snapshot)
 	}
 	for _, m := range rd.Messages {
 		if err := n.send(m); err != nil {

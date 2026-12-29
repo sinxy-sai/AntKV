@@ -65,16 +65,7 @@ func (n *Node) send(m pb.Message) error {
 }
 
 func (n *Node) report(r delivery) {
-	if r.failed {
-		n.raft.ReportUnreachable(r.to)
-	}
-	if r.snapshot {
-		status := raft.SnapshotFinish
-		if r.failed {
-			status = raft.SnapshotFailure
-		}
-		n.raft.ReportSnapshot(r.to, status)
-	}
+	n.raft.report(r)
 }
 
 func (t *transport) sender(ctx context.Context, id uint64, url string, q <-chan packet) {

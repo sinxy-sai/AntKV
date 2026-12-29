@@ -13,13 +13,16 @@
   <a href="./docs/lab.md">动手实验</a> ·
   <a href="./docs/architecture.md">对照 etcd</a> ·
   <a href="./docs/raft.md">Raft 原理</a> ·
+  <a href="./docs/raft-comparison.md">双内核对照</a> ·
   <a href="./docs/mvcc.md">MVCC 与 Watch</a> ·
   <a href="./docs/api.md">命令与 API</a>
 </p>
 
 把 `/demo/color` 写成 `orange`，收到成功响应后立刻停掉 Leader。新 Leader 还能读出这个值吗？如果再停一台，为什么本地还能看到键，集群却不能确认一次新的写入？
 
-AntKV 用一个可运行的实验回答这些问题。每个成员通过 TCP 与其他成员通信，在独立目录保存日志和快照。共识内核使用 [etcd-io/raft v3.6.0](https://github.com/etcd-io/raft/tree/v3.6.0)。AntKV 实现了节点循环、网络传输、持久化、状态机、HTTP 接口、命令行和浏览器实验台。运行时无需安装 etcd。
+AntKV 用一个可运行的实验回答这些问题。每个成员通过 TCP 通信，在独立目录保存日志和快照。默认使用从零实现的 [AntKV Raft](internal/antraft)，也可切换到 [etcd-io/raft v3.6.0](https://github.com/etcd-io/raft/tree/v3.6.0)。两套实现共用同一套 KV 状态机、网络、持久化、客户端和实验台。运行时无需安装 etcd。
+
+> **从第一版升级**　已有的数据目录请继续指定 `-raft etcd`。两种内核使用不同的集群标识，不能在同一个集群内混用，也不能直接切换旧目录的内核。
 
 ## 启动三节点
 
@@ -47,6 +50,19 @@ go run ./cmd/antkv get /demo/color 1
 
 > `demo` 在同一进程内运行三个成员，适合快速实验。要验证进程崩溃或分机运行，请按[三个独立进程](docs/lab.md#独立进程)启动 `serve`。仅运行 `go run ./cmd/antkv serve` 会启动单节点。
 
+## 同时观察两套 Raft
+
+在两个终端各启动一组新集群。使用不同端口和目录，可以并排比较两套内核的表现。
+
+```sh
+go run ./cmd/antkv demo -raft antkv -port 7411 -dir antkv-demo/native
+go run ./cmd/antkv demo -raft etcd  -port 8411 -dir antkv-demo/official
+```
+
+分别打开 [AntKV 自研版](http://127.0.0.1:7411/) 和 [etcd 官方库版](http://127.0.0.1:8411/)。`status` 和 `cluster` 输出中的 `raft` 字段也会标明当前内核。两组实验数据独立。可以对两边执行相同的写入，分别停掉它们的 Leader，再检查已经确认的值是否保留。
+
+[双内核源码对照](docs/raft-comparison.md) 从投票、日志修复、ReadIndex 一直讲到快照，附有可复现的网络分区测试和独立进程故障记录。
+
 ## 建议的阅读顺序
 
 | 想弄明白的问题 | 对应文档与代码 |
@@ -54,6 +70,7 @@ go run ./cmd/antkv get /demo/color 1
 | 为什么先学一个 Raft 组，和 Redis Cluster 有什么区别？ | [架构对照](docs/architecture.md) · [进程入口](cmd/antkv/main.go) |
 | Follower 如何接收写入，何时能回复成功？ | [选举、日志复制与恢复](docs/raft.md) · [节点主循环](internal/cluster/node.go) |
 | 为什么 Leader 不能只查本机内存就保证强一致？ | [ReadIndex](docs/raft.md#读请求如何越过安全位置) · [请求排队](internal/cluster/request.go) |
+| 自研内核如何处理乱序回包，官方库如何控制复制速度？ | [实现对照](docs/raft-comparison.md) · [自研复制逻辑](internal/antraft/replication.go) |
 | 一个事务改两个键，Watch 会收到几次通知？ | [版本、条件事务与租约](docs/mvcc.md) · [状态机](internal/mvcc/store.go) |
 | 如何复现丢失多数派、重启和快照追赶？ | [实验手册](docs/lab.md) · [真实 TCP 集成测试](internal/server/cluster_test.go) |
 

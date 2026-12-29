@@ -112,7 +112,8 @@ func (n *Node) Status(ctx context.Context) (Status, error) {
 	out := n.call(ctx, &request{local: true, read: func() response {
 		s := n.raft.BasicStatus()
 		return response{status: Status{
-			ID: n.cfg.ID, Address: n.cfg.Peers[n.cfg.ID], Role: strings.TrimPrefix(s.RaftState.String(), "State"),
+			Raft: n.cfg.Raft,
+			ID:   n.cfg.ID, Address: n.cfg.Peers[n.cfg.ID], Role: strings.TrimPrefix(s.RaftState.String(), "State"),
 			Leader: s.Lead, Term: s.Term, Commit: s.Commit, Applied: n.applied, Snapshot: n.snapshot,
 			Revision: n.kv.Revision, Compacted: n.kv.Compacted, Leases: len(n.kv.Leases),
 		}}

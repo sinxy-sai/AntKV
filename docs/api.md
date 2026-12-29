@@ -100,6 +100,7 @@ curl -N 'http://127.0.0.1:7411/v1/watch?prefix=%2Fdemo%2F&from=1'
 
 | 参数 | `serve` 默认值 | `demo` 默认值 |
 | --- | --- | --- |
+| `-raft` | `antkv`，可选 `etcd` | `antkv`，三个成员使用同一内核 |
 | `-id` | `1` | 自动使用 1、2、3 |
 | `-peers` | `1=127.0.0.1:7411` | 根据首端口自动生成 |
 | `-cluster` | `antkv` | 固定为 `antkv-demo` |
@@ -107,4 +108,6 @@ curl -N 'http://127.0.0.1:7411/v1/watch?prefix=%2Fdemo%2F&from=1'
 | `-snapshot-every` | 256 条应用日志 | 64 条应用日志 |
 | `-port` | 由 `-peers` 决定 | 首端口 7411 |
 
-`serve` 的固定成员表语法为 `1=HOST:PORT,2=HOST:PORT,3=HOST:PORT`。所有投票成员都应使用相同名称与地址表。`-snapshot-every` 必须大于 0。重新使用数据目录时，集群名称、地址表和本机 ID 必须和原先一致。
+`serve` 的固定成员表语法为 `1=HOST:PORT,2=HOST:PORT,3=HOST:PORT`。所有投票成员都应使用相同名称、地址表与内核。`-snapshot-every` 必须大于 0。重新使用数据目录时，集群名称、地址表、内核和本机 ID 必须和原先一致。
+
+`-raft antkv` 运行自研内核，`-raft etcd` 运行 etcd 官方 Raft 库。两者都提供同一套 AntKV API。`status` 与 `cluster` 的可达成员记录包含 `"raft":"antkv"` 或 `"raft":"etcd"`。第一版的目录必须使用 `-raft etcd`。参见[双内核对照](raft-comparison.md)。

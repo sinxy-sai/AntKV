@@ -25,7 +25,22 @@ type lab struct {
 	client  http.Client
 }
 
-func newLab(t *testing.T, count uint64) *lab {
+func bothEngines(t *testing.T, count uint64, test func(*testing.T, *lab)) {
+	t.Helper()
+	for _, engine := range []string{cluster.AntKV, cluster.Etcd} {
+		t.Run(engine, func(t *testing.T) {
+			x := newLab(t, count, engine)
+			for id := range x.running {
+				if got := x.status(id).Raft; got != engine {
+					t.Fatalf("member %d runs %q, want %q", id, got, engine)
+				}
+			}
+			test(t, x)
+		})
+	}
+}
+
+func newLab(t *testing.T, count uint64, engine string) *lab {
 	t.Helper()
 	x := &lab{t: t, cfg: map[uint64]cluster.Config{}, running: map[uint64]*Server{}, client: http.Client{Timeout: 8 * time.Second}}
 	root := t.TempDir()
@@ -48,7 +63,7 @@ func newLab(t *testing.T, count uint64) *lab {
 		}
 		listeners[i] = l
 		peers[i] = l.Addr().String()
-		x.cfg[i] = cluster.Config{ID: i, Cluster: t.Name(), Dir: filepath.Join(root, fmt.Sprint(i)), Peers: peers, SnapshotEvery: 5}
+		x.cfg[i] = cluster.Config{ID: i, Raft: engine, Cluster: t.Name(), Dir: filepath.Join(root, fmt.Sprint(i)), Peers: peers, SnapshotEvery: 5}
 	}
 	for id, l := range listeners {
 		x.start(id, l)
@@ -142,7 +157,10 @@ func (x *lab) leader() uint64 {
 }
 
 func TestFailoverSnapshotAndQuorum(t *testing.T) {
-	x := newLab(t, 3)
+	bothEngines(t, 3, failoverSnapshotAndQuorum)
+}
+
+func failoverSnapshotAndQuorum(t *testing.T, x *lab) {
 	leader := x.leader()
 	follower := leader%3 + 1
 	var r mvcc.Result
@@ -218,7 +236,10 @@ func TestFailoverSnapshotAndQuorum(t *testing.T) {
 }
 
 func TestConcurrentCreateOnly(t *testing.T) {
-	x := newLab(t, 3)
+	bothEngines(t, 3, concurrentCreateOnly)
+}
+
+func concurrentCreateOnly(t *testing.T, x *lab) {
 	x.leader()
 	const clients = 18
 	var wg sync.WaitGroup
@@ -253,7 +274,10 @@ func TestConcurrentCreateOnly(t *testing.T) {
 }
 
 func TestHTTPWatchLeaseAndCompact(t *testing.T) {
-	x := newLab(t, 1)
+	bothEngines(t, 1, httpWatchLeaseAndCompact)
+}
+
+func httpWatchLeaseAndCompact(t *testing.T, x *lab) {
 	id := x.leader()
 	x.request(id, "PUT", "kv?key=other", `{"value":"x"}`, 200, nil)
 	x.request(id, "POST", "txn", `{"success":[{"type":"put","key":"/a"},{"type":"put","key":"/b"}]}`, 200, nil)

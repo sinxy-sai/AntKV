@@ -4,7 +4,7 @@
 
 把三台机器想成各持一份操作日志。目标是让所有机器**已经执行的日志前缀一致**，允许某台落后，允许尚未提交的尾部被新 Leader 改写。网络可以丢包、延迟、重复或乱序，机器可以崩溃后从完整磁盘恢复。Raft 不处理恶意节点伪造消息，也无法保证在网络一直不稳定时仍有进展。
 
-AntKV 用 [etcd-io/raft v3.6.0](https://github.com/etcd-io/raft/tree/v3.6.0) 执行协议。若想读原始设计，先看 [Raft 论文](https://raft.github.io/raft.pdf) 的图 2、图 7、图 8 和第 8 节。下面把每一步对应到实验里能看到的现象。
+AntKV 默认使用[自研 Raft](../internal/antraft)，也可以用 `-raft etcd` 切换到 [etcd-io/raft v3.6.0](https://github.com/etcd-io/raft/tree/v3.6.0)。本篇讲两套实现共同遵循的原理，另有[源码与实验对照](raft-comparison.md)。原始设计可从 [Raft 论文](https://raft.github.io/raft.pdf) 的图 2、图 7、图 8 和第 8 节读起。
 
 ## 先分清四个数字
 
@@ -49,7 +49,7 @@ stateDiagram-v2
 - **投票的新旧判断** 先比较末条日志的任期，任期相同时再比较末条索引。候选人的日志至少要和投票者一样新。仅比较日志条数会让保留旧任期分叉的长日志误占优势。
 - **CheckQuorum** 使无法联系到多数派的 Leader 在检查时退位。退位前也必须靠多数派确认来处理强一致读写，不能把本机仍显示 Leader 当成安全证明。
 
-在[上游 raft.go](https://github.com/etcd-io/raft/blob/v3.6.0/raft.go) 中查找 `tickElection`、`campaign`、`Step` 和 `becomeLeader`。投票时的日志比较在 [log.go](https://github.com/etcd-io/raft/blob/v3.6.0/log.go) 的 `isUpToDate`。
+自研版可以从 [Tick 和 Step](../internal/antraft/node.go) 跳到 [campaign、upToDate 和 win](../internal/antraft/election.go)。再在[上游 raft.go](https://github.com/etcd-io/raft/blob/v3.6.0/raft.go) 中查找 `tickElection`、`campaign`、`Step` 和 `becomeLeader`。官方库投票时的日志比较在 [log.go](https://github.com/etcd-io/raft/blob/v3.6.0/log.go) 的 `isUpToDate`。
 
 ## 日志复制与冲突修复
 
@@ -69,19 +69,19 @@ Leader 不能直接按副本数提交任意旧任期条目。例如三台机器�
 
 ## Ready 是协议和磁盘之间的接口
 
-Raft 库把需要宿主完成的工作打包为 `Ready`。读 [Node.run](../internal/cluster/node.go) 时，可以把它简化为以下流程。
+两种共识内核都把需要宿主完成的工作打包为 `Ready`。读 [Node.run](../internal/cluster/node.go) 时，可以把它简化为以下流程。
 
 ```text
 事件 = 定时器 / 收到的消息 / 客户端请求 / 网络发送结果
 处理事件
-只要 RawNode.HasReady()
-    rd = RawNode.Ready()
+只要 engine.HasReady()
+    rd = engine.Ready()
     在同一个 bbolt 事务中保存快照、待写日志和 HardState
     如有入站快照，替换本机状态机
     编码并投递发送队列
     顺序处理 CommittedEntries，通知等待结果的写请求
     记录 ReadStates，释放已达到安全位置的读请求
-    RawNode.Advance(rd)
+    engine.Advance(rd)
     达到检查点间隔时，生成本地快照
 ```
 
@@ -95,10 +95,10 @@ Raft 库把需要宿主完成的工作打包为 `Ready`。读 [Node.run](../inte
 
 考虑三节点网络分裂。节点 1 仍自认是 Leader，节点 2 和 3 已经选出新 Leader 并成功写入 `blue`。此后向 1 查询，如果它直接返回内存中的 `orange`，就违反了「后发起的读必须看到先前已完成的写或更新状态」这一要求。
 
-AntKV 的默认查询使用 `ReadOnlySafe`。参考 [Node.accept](../internal/cluster/request.go)、[Node.process](../internal/cluster/node.go) 和[上游 read_only.go](https://github.com/etcd-io/raft/blob/v3.6.0/read_only.go)。
+AntKV 的默认查询使用多数派确认。自研版由 [read.go](../internal/antraft/read.go) 独立维护每个读请求的确认集合，官方版启用 `ReadOnlySafe`。两者都通过 [Node.accept](../internal/cluster/request.go) 和 [Node.process](../internal/cluster/node.go) 连接到 KV 层。
 
 1. 接入节点为本次读生成唯一上下文，调用 `ReadIndex`。Follower 会把请求交给 Leader。
-2. 多成员组的 Leader 需要先有本任期已提交的条目。它为读记录提交位置 R，并通过携带上下文的心跳获得多数派确认。单成员组可以直接确认。
+2. 多成员组的 Leader 需要先有本任期已提交的条目。它为读记录提交位置 R，并通过携带上下文的探测消息获得多数派确认。单成员组可以直接确认。
 3. 接入节点收到 `ReadState{Index: R, RequestCtx: id}`。这只说明应当至少读到哪个位置。
 4. 等本机 `applied ≥ R` 后执行查询。在等待期间，节点可能通过日志或快照追赶。最新读允许看到等待期间已提交的新值。
 
@@ -106,7 +106,7 @@ AntKV 的默认查询使用 `ReadOnlySafe`。参考 [Node.accept](../internal/cl
 
 ## 崩溃恢复与快照追赶
 
-`raft.db` 中的 `meta` 桶保存成员身份、HardState 和快照，`log` 桶用 8 字节大端序索引作为键。启动时恢复快照、加载连续日志并检查提交边界。传给 RawNode 的 `Applied` 是快照索引。库只会把未应用的已提交部分交给状态机，未提交的尾部仍留给 Raft 处理。
+`raft.db` 中的 `meta` 桶保存成员身份、HardState 和快照，`log` 桶用 8 字节大端序索引作为键。启动时恢复快照、加载连续日志并检查提交边界。两套内核都把初始应用位置设为快照索引。只有未应用的已提交部分会交给状态机，未提交的尾部仍留给 Raft 处理。
 
 假设快照索引为 100，持久化的 `commit` 为 106，磁盘日志一直到 109。重启时只重放 101 到 106。107 到 109 以后可能提交，也可能被替换。
 
