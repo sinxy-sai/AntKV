@@ -54,7 +54,7 @@ func Open(dir, member string, genesis pb.Snapshot) (*Disk, error) {
 	err = db.Update(func(tx *bolt.Tx) error {
 		if b := tx.Bucket(meta); b != nil {
 			if string(b.Get(identity)) != member {
-				return errors.New("data directory belongs to a different member or cluster")
+				return errors.New("data directory belongs to a different member, cluster or Raft engine (use -raft etcd for original AntKV data)")
 			}
 			if tx.Bucket(logBucket) == nil {
 				return errors.New("missing Raft log bucket")

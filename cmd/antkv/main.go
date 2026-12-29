@@ -19,8 +19,8 @@ import (
 const defaultAddr = "127.0.0.1:7411"
 
 const usage = `AntKV · a small Raft learning lab
-  antkv demo  [-dir antkv-demo] [-port 7411] [-snapshot-every 64]
-  antkv serve [-id 1] [-peers 1=127.0.0.1:7411] [-dir antkv-data] [-cluster antkv] [-snapshot-every 256]
+  antkv demo  [-raft antkv|etcd] [-dir antkv-demo] [-port 7411] [-snapshot-every 64]
+  antkv serve [-raft antkv|etcd] [-id 1] [-peers 1=127.0.0.1:7411] [-dir antkv-data] [-cluster antkv] [-snapshot-every 256]
   antkv [-addr HOST:PORT] [-local] COMMAND [ARGS...]
 
   status | cluster                   inspect a member or poll every peer
@@ -33,6 +33,7 @@ const usage = `AntKV · a small Raft learning lab
   lease grant TTL | lease keepalive ID | lease revoke ID
 
 Default address is 127.0.0.1:7411. -local allows stale get/list reads.
+Default Raft is antkv. Use -raft etcd for pre-existing directories from v1.
 Open the address in a browser for the Chinese learning dashboard.`
 
 func main() {
@@ -88,13 +89,14 @@ func start(c cluster.Config) (*server.Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	fmt.Printf("member %d  http://%s  data=%s\n", c.ID, addr, c.Dir)
+	fmt.Printf("member %d  http://%s  raft=%s  data=%s\n", c.ID, addr, c.Raft, c.Dir)
 	return s, nil
 }
 
 func serve(ctx context.Context, args []string) error {
 	var c cluster.Config
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
+	flags.StringVar(&c.Raft, "raft", cluster.AntKV, "Raft engine: antkv or etcd")
 	flags.Uint64Var(&c.ID, "id", 1, "local member ID")
 	peers := flags.String("peers", "1="+defaultAddr, "comma-separated id=host:port pairs including self")
 	flags.StringVar(&c.Dir, "dir", "antkv-data", "member data directory")

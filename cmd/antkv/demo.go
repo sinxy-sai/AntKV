@@ -19,6 +19,7 @@ import (
 // TCP listener and failure boundary. Commands are deliberately stdin-only.
 func demo(ctx context.Context, args []string) (err error) {
 	flags := flag.NewFlagSet("demo", flag.ContinueOnError)
+	engine := flags.String("raft", cluster.AntKV, "Raft engine: antkv or etcd")
 	dir := flags.String("dir", "antkv-demo", "root directory for three members")
 	port := flags.Int("port", 7411, "first of three consecutive loopback ports")
 	interval := flags.Uint64("snapshot-every", 64, "checkpoint interval in applied entries")
@@ -42,7 +43,7 @@ func demo(ctx context.Context, args []string) (err error) {
 		}
 	}()
 	launch := func(id uint64) error {
-		s, e := start(cluster.Config{ID: id, Cluster: "antkv-demo", Peers: peers, Dir: filepath.Join(*dir, fmt.Sprintf("node-%d", id)), SnapshotEvery: *interval})
+		s, e := start(cluster.Config{ID: id, Raft: *engine, Cluster: "antkv-demo", Peers: peers, Dir: filepath.Join(*dir, fmt.Sprintf("node-%d", id)), SnapshotEvery: *interval})
 		if e != nil {
 			return e
 		}
